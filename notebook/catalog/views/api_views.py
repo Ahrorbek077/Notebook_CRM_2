@@ -98,12 +98,74 @@ class AddToCartView(LoginRequiredMixin, View):
             return JsonResponse({'status': 'error', 'message': 'Server xatoligi'}, status=500)
 
 
+def _below_cost(product_id, quantity, unit_price):
+    """FIFO bo'yicha sotiladigan batchlardan birortasining tan narxi yuqorimi."""
+    batches = StockBatch.objects.filter(
+        product_id=product_id, remaining_quantity__gt=0, is_active=True,
+    ).order_by('created_at')
+    for batch in batches:
+        if quantity <= 0:
+            break
+        if unit_price < batch.cost_price:
+            return True
+        quantity -= batch.remaining_quantity
+    return False
+
+
+def _cart_payload(request, client_id):
+    """Savatcha — mahsulotning HOZIRGI narxi bilan (sotuv ham shu narxdan hisoblaydi)."""
+    cart = request.session.get(f'cart_client_{client_id}', [])
+    prices = dict(Product.objects.filter(
+        id__in=[i['product_id'] for i in cart], business=request.business,
+    ).values_list('id', 'price'))
+    items, total, count = [], Decimal('0'), Decimal('0')
+    for item in cart:
+        qty        = Decimal(str(item['quantity']))
+        price      = prices.get(int(item['product_id']), Decimal(item['price']))
+        adjustment = Decimal(item.get('price_adjustment', '0'))
+        final      = price + adjustment
+        total += final * qty
+        count += qty
+        items.append({**item, 'price': str(price), 'price_adjustment': str(adjustment),
+                      'final_price': str(final),
+                      'below_cost': _below_cost(item['product_id'], qty, final)})
+    return {'status': 'success', 'cart': items, 'total': float(total), 'item_count': count}
+
+
+def _parse_adjustment(value, price):
+    """Chegirma (-) / qo'shimcha (+) qiymatini tekshiradi."""
+    try:
+        adjustment = Decimal(str(value or 0))
+        if not adjustment.is_finite():
+            raise InvalidOperation
+        adjustment = adjustment.quantize(Decimal('0.01'))
+    except (InvalidOperation, ValueError):
+        raise ValueError("Summa noto'g'ri")
+    if not 0 < price + adjustment < Decimal('100000000'):
+        raise ValueError("Sotish narxi 0 dan katta bo'lishi kerak")
+    return adjustment
+
+
 class GetCartView(LoginRequiredMixin, View):
     def get(self, request, client_id):
-        cart  = request.session.get(f'cart_client_{client_id}', [])
-        total = sum(Decimal(i['price']) * Decimal(str(i['quantity'])) for i in cart)
-        return JsonResponse({'status': 'success', 'cart': cart, 'total': float(total),
-                             'item_count': sum(Decimal(str(i['quantity'])) for i in cart)})
+        return JsonResponse(_cart_payload(request, client_id))
+
+
+class SetCartPriceView(LoginRequiredMixin, View):
+    """Savatchadagi bitta mahsulotga chegirma yoki qo'shimcha (1 dona/kg uchun)."""
+    def post(self, request, client_id):
+        try:
+            data = json.loads(request.body or '{}')
+            cart = request.session.get(f'cart_client_{client_id}', [])
+            item = next((i for i in cart if str(i['product_id']) == str(data.get('product_id'))), None)
+            if not item:
+                return JsonResponse({'status': 'error', 'message': 'Mahsulot savatchada yo\'q'}, status=404)
+            product = get_object_or_404(Product, id=item['product_id'], business=request.business)
+            item['price_adjustment'] = str(_parse_adjustment(data.get('price_adjustment'), product.price))
+            request.session.modified = True
+            return JsonResponse(_cart_payload(request, client_id))
+        except ValueError as e:
+            return JsonResponse({'status': 'error', 'message': str(e)}, status=400)
 
 
 class ClearCartView(LoginRequiredMixin, View):
@@ -121,11 +183,20 @@ class CreateSaleView(LoginRequiredMixin, View):
             cart     = request.session.get(cart_key, [])
             if not cart:
                 return JsonResponse({'status': 'error', 'message': "Savatcha bo'sh"}, status=400)
-            sale = SaleService.create_sale_from_cart(
-                client=client,
-                cart_items=[{'product_id': i['product_id'], 'quantity': Decimal(str(i['quantity']))} for i in cart],
-                user=request.user,
-            )
+            # Ekrandagi qiymatlar ustun: saqlash so'rovi kechiksa ham narx to'g'ri ketadi
+            on_screen = json.loads(request.body or '{}').get('adjustments') or {}
+            prices = dict(Product.objects.filter(
+                id__in=[i['product_id'] for i in cart], business=request.business,
+            ).values_list('id', 'price'))
+            cart_items = []
+            for i in cart:
+                raw = on_screen.get(str(i['product_id']), i.get('price_adjustment'))
+                cart_items.append({
+                    'product_id': i['product_id'],
+                    'quantity': Decimal(str(i['quantity'])),
+                    'price_adjustment': _parse_adjustment(raw, prices.get(int(i['product_id']), Decimal(i['price']))),
+                })
+            sale = SaleService.create_sale_from_cart(client=client, cart_items=cart_items, user=request.user)
             request.session[cart_key] = []
             request.session.modified  = True
             return JsonResponse({'status': 'success', 'sale_id': sale.id,

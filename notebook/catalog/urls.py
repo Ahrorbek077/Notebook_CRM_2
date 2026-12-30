@@ -6,7 +6,7 @@ from .views.web_views import (
 )
 from .views.api_views import (
     ProductModalListView, FilteredProductsView,
-    AddToCartView, GetCartView, ClearCartView,
+    AddToCartView, GetCartView, ClearCartView, SetCartPriceView,
     CreateSaleView, CreatePaymentView, SaleReturnView, SaleCancelView,
     StockAdjustmentView, PaymentRefundView,
 )
@@ -34,6 +34,7 @@ urlpatterns = [
     # Cart
     path('cart/add/<int:client_id>/',    AddToCartView.as_view(),             name='cart-add'),
     path('cart/<int:client_id>/',        GetCartView.as_view(),               name='cart-get'),
+    path('cart/price/<int:client_id>/',  SetCartPriceView.as_view(),          name='cart-price'),
     path('cart/clear/<int:client_id>/',  ClearCartView.as_view(),             name='cart-clear'),
     # Sale
     path('sale/create/<int:client_id>/', CreateSaleView.as_view(),            name='sale-create'),

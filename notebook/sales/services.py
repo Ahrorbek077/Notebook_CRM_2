@@ -38,14 +38,20 @@ class SaleService:
                 if product.stock < qty:
                     raise ValueError(f"{product.name} omborda yetarli emas!")
 
+                adjustment = item.get('price_adjustment') or Decimal('0')
+                unit_price = product.price + adjustment
+                if unit_price <= 0:
+                    raise ValueError(f"{product.name}: sotish narxi 0 dan katta bo'lishi kerak")
+
                 for f in StockService.consume_fifo(product, qty):
-                    subtotal = product.price * f['quantity']
+                    subtotal = unit_price * f['quantity']
                     total_amount += subtotal
                     sale_items.append(SaleItem(
                         product=product,
                         batch=f['batch'],
                         quantity=f['quantity'],
-                        price_at_sale=product.price,
+                        price_at_sale=unit_price,
+                        price_adjustment=adjustment,
                         cost_price_at_sale=f['cost_price'],
                     ))
 
@@ -61,7 +67,8 @@ class SaleService:
                     'sale_id': sale.id, 'client_id': client.id,
                     'client_name': client.name, 'total_amount': str(total_amount),
                     'items': [{'product': si.product.name, 'quantity': str(si.quantity),
-                               'price': str(si.price_at_sale)} for si in sale_items],
+                               'price': str(si.price_at_sale),
+                               'price_adjustment': str(si.price_adjustment)} for si in sale_items],
                 }
             )
 
@@ -87,9 +94,9 @@ class SaleService:
             # select_for_update() + select_related(nullable FK) PostgreSQL da
             # "FOR UPDATE cannot be applied to the nullable side of an outer join"
             # xatosini beradi. Shuning uchun avval lock, keyin select_related.
-            SaleItem.objects.select_for_update().filter(
+            list(SaleItem.objects.select_for_update().filter(
                 id__in=item_ids, sale=sale
-            ).values('id')  # faqat lock — SELECT FOR UPDATE, JOIN yo'q
+            ).values('id'))  # list() — so'rov bajarilib, qatorlar qulflanadi
             sale_items_map = {
                 si.id: si
                 for si in SaleItem.objects.select_related(
@@ -139,8 +146,8 @@ class SaleService:
 
             SaleService._reduce_client_debt(sale.client, returned_amount)
 
-            # sale.items.all() bitta query — xotirada tekshiramiz
-            all_items = list(sale.items.all())
+            # Bazadan qayta o'qiymiz: prefetch qilingan sale.items eski qiymatni saqlaydi
+            all_items = list(SaleItem.objects.filter(sale=sale))
             if all(i.returned_quantity >= i.quantity for i in all_items):
                 sale.cancel(cancelled_by=user)
 

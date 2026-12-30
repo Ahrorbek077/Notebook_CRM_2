@@ -69,6 +69,9 @@ class SaleItem(models.Model):
     quantity           = models.DecimalField(max_digits=10, decimal_places=3)
     price_at_sale      = models.DecimalField(max_digits=10, decimal_places=2)
     cost_price_at_sale = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # 1 birlik (dona/kg) uchun: manfiy — chegirma, musbat — qo'shimcha.
+    # price_at_sale allaqachon shu tuzatma qo'shilgan YAKUNIY narx.
+    price_adjustment   = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     returned_quantity  = models.DecimalField(max_digits=10, decimal_places=3, default=0)
 
     class Meta:

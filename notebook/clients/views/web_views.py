@@ -381,6 +381,8 @@ class ClientDetailView(LoginRequiredMixin, BusinessRequiredMixin, DetailView):
                     'returned_quantity': str(item.returned_quantity),
                     'remaining': str(item.get_remaining_quantity()),
                     'price_at_sale': float(item.price_at_sale),
+                    'price_adjustment': float(item.price_adjustment),
+                    'adjustment_abs': float(abs(item.price_adjustment)),
                     'subtotal': float(item.price_at_sale * item.quantity),
                     'returned_subtotal': float(item.price_at_sale * item.returned_quantity),
                 })
